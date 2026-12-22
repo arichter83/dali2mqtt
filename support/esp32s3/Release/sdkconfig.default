@@ -149,3 +149,6 @@ CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 
 # Raw MQTT diagnostics for DALI-2 troubleshooting
 CONFIG_DALI2MQTT_SNIFFER_DEBUG_PUBLISH_MQTT=y
+
+# The bridge does not use the mDNS interactive console.
+# CONFIG_MDNS_ENABLE_CONSOLE_CLI is not set
