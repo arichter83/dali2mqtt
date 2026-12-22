@@ -4,6 +4,8 @@ if(NOT OFFLINE)
     FetchContent_Declare(
             esp-protocols
             GIT_REPOSITORY https://github.com/espressif/esp-protocols.git
+            GIT_TAG mdns-v1.14.1
+            GIT_SHALLOW TRUE
             GIT_SUBMODULES "ci" # no submodules
     )
     FetchContent_MakeAvailable(esp-protocols)
