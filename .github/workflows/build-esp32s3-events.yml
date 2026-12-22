@@ -1,0 +1,48 @@
+name: Build ESP32-S3 DALI-2 event fix
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - fix/dali2-events
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -I src/DaliMQTT tests/host/input_event_decoder_test.cpp -o /tmp/input_event_decoder_test
+          /tmp/input_event_decoder_test
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:v5.5.1
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure and compile the ESP32-S3 application
+        run: |
+          set -euxo pipefail
+          source /opt/esp/idf/export.sh
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$IDF_PATH/tools/cmake/toolchain-esp32s3.cmake"
+          cmake --build build --target app
+          test -s build/daliMQTT.bin
+          grep -q '^CONFIG_DALI2MQTT_SNIFFER_DEBUG_PUBLISH_MQTT=y' support/esp32s3/Release/sdkconfig
+          mkdir artifact
+          cp build/daliMQTT.bin artifact/
+          # 1800 KiB OTA0 partition in upstream 0.13.0.
+          test "$(wc -c < artifact/daliMQTT.bin)" -le 1843200
+          (cd artifact && sha256sum daliMQTT.bin > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dali2mqtt-esp32s3-dali2-events-app
+          path: artifact/
+          if-no-files-found: error
