@@ -1,4 +1,5 @@
 #include "dali/DaliDeviceController.hxx"
+#include "dali/InputEventDecoder.hxx"
 #include <dali/DaliGroupManagement.hxx>
 #include <utils/StringUtils.hxx>
 #include "system/ConfigManager.hxx"
@@ -253,21 +254,17 @@ namespace daliMQTT
                             int len = 0;
                             uint32_t timestamp = esp_log_timestamp();
 
-                            if (frame.length == 8) {
-                                len = snprintf(payload_buffer, sizeof(payload_buffer),
-                                    R"({"type":"backward","len":8,"data":%lu,"hex":"%02lX","ts":%lu})",
-                                    frame.data, (frame.data & 0xFF), static_cast<unsigned long>(timestamp));
-                            } else if (frame.length == 24) {
-                                len = snprintf(payload_buffer, sizeof(payload_buffer),
-                                    R"({"type":"forward","len":24,"data":%lu,"hex":"%06lX","ts":%lu})",
-                                    frame.data, (frame.data & 0xFFFFFF), static_cast<unsigned long>(timestamp));
-                            } else {
-                                len = snprintf(payload_buffer, sizeof(payload_buffer),
-                                    R"({"type":"forward","len":%u,"data":%lu,"hex":"%04lX","ts":%lu})",
-                                    frame.length, frame.data, (frame.data & 0xFFFF), static_cast<unsigned long>(timestamp));
-                            }
+                            const char* type = frame.length == 8 ? "backward" :
+                                (frame.length == 16 || frame.length == 24) ? "forward" : "unusual";
+                            const int hex_width = (frame.length + 3) / 4;
+                            len = snprintf(payload_buffer, sizeof(payload_buffer),
+                                R"({"type":"%s","len":%u,"data":%lu,"hex":"%0*lX","ts":%lu})",
+                                type, static_cast<unsigned>(frame.length),
+                                static_cast<unsigned long>(frame.data), hex_width,
+                                static_cast<unsigned long>(frame.data),
+                                static_cast<unsigned long>(timestamp));
 
-                            if (len > 0 && len < sizeof(payload_buffer)) {
+                            if (len > 0 && static_cast<size_t>(len) < sizeof(payload_buffer)) {
                                 mqtt.publish(cached_topic, std::string(payload_buffer, len), 0, false);
                             }
                         }
@@ -277,41 +274,19 @@ namespace daliMQTT
 
                 if (frame.length == 24) {
                     self->ProcessInputDeviceFrame(frame);
-                } else self->SnifferProcessFrame(frame);
+                } else if (frame.length == 8 || frame.length == 16) {
+                    self->SnifferProcessFrame(frame);
+                }
             }
         }
     }
     void DaliDeviceController::ProcessInputDeviceFrame(const dali_frame_t& frame) const {
         const uint32_t data = frame.data;
-        const uint8_t addr_byte = (data >> 16) & 0xFF;
-        const uint8_t instance_byte = (data >> 8) & 0xFF;
-        const uint8_t event_byte = data & 0xFF;
+        const auto event = decodeInputEvent(data);
+        if (!event) return; // command or unsupported event source
+        const std::string addr_type_str = event->address_type;
+        const uint8_t address = event->address;
 
-        bool is_event_scheme = (addr_byte & 0x01) == 0x01;
-        std::string addr_type_str = "unknown";
-        uint8_t address = 0;
-
-        if (is_event_scheme) {
-            if ((addr_byte & 0x80) == 0) {
-                // Short Address (0AAAAAA1)
-                addr_type_str = "short";
-                address = (addr_byte >> 1) & 0x3F;
-            } else if ((addr_byte & 0xE0) == 0x80) {
-                // Group Address (100AAAA1)
-                addr_type_str = "group";
-                address = (addr_byte >> 1) & 0x0F;
-            } else if (addr_byte == 0xC1) {
-                // Instance Group (11000001)
-                addr_type_str = "instance_group";
-                address = 0;
-            } else if (addr_byte == 0xFD || addr_byte == 0xFF) {
-                // Device Groups broadcast
-                 addr_type_str = "broadcast";
-            }
-        } else {
-             // 24-bit Command
-             return;
-        }
         std::string topic_addr_type = addr_type_str;
         std::string topic_addr_val = std::to_string(address);
 
@@ -327,12 +302,18 @@ namespace daliMQTT
         cJSON_AddStringToObject(root, "type", "event");
         cJSON_AddStringToObject(root, "address_type", addr_type_str.c_str());
         cJSON_AddNumberToObject(root, "address", address);
-        cJSON_AddNumberToObject(root, "instance", instance_byte);
-        cJSON_AddNumberToObject(root, "event_code", event_byte);
+        cJSON_AddStringToObject(root, "scheme", event->scheme);
+        if (event->instance_number.has_value()) {
+            cJSON_AddNumberToObject(root, "instance", *event->instance_number);
+        }
+        if (event->instance_type.has_value()) {
+            cJSON_AddNumberToObject(root, "instance_type", *event->instance_type);
+        }
+        cJSON_AddNumberToObject(root, "event_code", event->event_info);
 
         #ifdef CONFIG_DALI2MQTT_SNIFFER_DEBUG_PUBLISH_MQTT
             char hex_buf[10];
-            snprintf(hex_buf, sizeof(hex_buf), "%06lX", data);
+            snprintf(hex_buf, sizeof(hex_buf), "%06lX", static_cast<unsigned long>(data));
             cJSON_AddStringToObject(root, "raw_hex", hex_buf);
         #endif
 

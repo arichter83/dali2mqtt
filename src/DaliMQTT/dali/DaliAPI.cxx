@@ -1,3 +1,4 @@
+#include "dali/InputEventDecoder.hxx"
 #include "DaliAPI.hxx"
 
 namespace daliMQTT
@@ -317,7 +318,12 @@ namespace daliMQTT
                     ESP_LOGD(TAG, "Sniffed Forward Frame (24): 0x%06lX", frame.data);
                 } else {
                     ESP_LOGW(TAG, "Sniffed frame with unusual bit length: %d", bit_len);
+#if defined(CONFIG_DALI2MQTT_SNIFFER_DEBUG_PUBLISH_MQTT)
+                    if (bit_len > 32) continue;
+                    frame.data = packSniffedBits(decoded_data, bit_len);
+#else
                     continue;
+#endif
                 }
 
                 if (queue) {
